@@ -1,6 +1,8 @@
 """LLM judge for the pre- and posttest answers.
 
-Scores each answer 0-3 on its construct with the rubric in rubric.yaml. The
+Checks each answer against its question's four yes/no criteria in rubric.yaml;
+score = 1 + criteria met (1-5), computed in code. Blank or off-topic answers
+are recorded as missing. The
 judge sees only the scenario, the question, the rubric and the answer: never
 the condition, class, student, round or whether it is a pre- or posttest.
 Answers are scored in random order. Runs are traced to LangSmith when
@@ -14,7 +16,8 @@ Develop on pretests only. Freeze the rubric and model, then score posttests.
     python -m analysis.judge.judge --stage pretest --human-sheet 60               # blind sheet for raters
 
 Output (resumable; rows already scored are skipped):
-    analysis/data/judge_scores.csv
+    analysis/data/judge_checklist_scores.csv
+(The older 0-3 scores stay in judge_scores.csv for comparison.)
 """
 
 from __future__ import annotations
@@ -41,13 +44,15 @@ DEFAULT_DATA = ROOT / "analysis" / "data"
 DEFAULT_CONTENT = ROOT / "content"
 SEED = 20261108  # fixes the scoring order and the human sample
 
-SYSTEM = """You are scoring short written answers from a university study on reasoning about decisions.
-Score one answer at a time on a 0-3 scale using the rubric for its question.
+SYSTEM = """You are checking short written answers from a university study on reasoning about decisions.
+For one answer, decide for each criterion whether the answer meets it: yes or no.
 
 Rules:
 {rules}
 
-Return JSON only. Quote the words from the answer that your score is based on (or "" if there are none)."""
+Return JSON only. For each criterion, give met (true or false) and quote the words from the answer
+that meet it ("" if not met). Set off_topic to true only if the answer is blank, unreadable, or does
+not engage with the scenario at all."""
 
 USER = """SCENARIO
 {scenario}
@@ -55,33 +60,43 @@ USER = """SCENARIO
 QUESTION
 {question}
 
-RUBRIC FOR THIS QUESTION
-{levels}
+{context}CRITERIA FOR THIS QUESTION
+{criteria}
 
-{context}WHAT A STRONG ANSWER TENDS TO NOTICE IN THIS SCENARIO (guidance, not a checklist)
+WHAT MATTERS MOST IN THIS SCENARIO (used by criteria that say "see scenario notes")
 {notes}
 
 STUDENT ANSWER
 \"\"\"{answer}\"\"\"
 """
 
-SCHEMA = {
-    "name": "answer_score",
-    "strict": True,
-    "schema": {
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {
-            "evidence_quote": {"type": "string"},
-            "rationale": {"type": "string"},
-            "score": {"type": "integer", "enum": [0, 1, 2, 3]},
-        },
-        "required": ["evidence_quote", "rationale", "score"],
-    },
-}
 
-FIELDS = ["answer_id", "run", "score", "evidence_quote", "rationale", "model",
-          "rubric_version", "rubric_sha256", "prompt_sha256", "scored_at"]
+def schema_for(construct: dict) -> dict:
+    """JSON schema with one yes/no entry per criterion of this question."""
+    entry = {"type": "object", "additionalProperties": False,
+             "properties": {"met": {"type": "boolean"}, "quote": {"type": "string"}},
+             "required": ["met", "quote"]}
+    ids = [c["id"] for c in construct["criteria"]]
+    return {
+        "name": "criteria_check",
+        "strict": True,
+        "schema": {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "off_topic": {"type": "boolean"},
+                "criteria": {"type": "object", "additionalProperties": False,
+                             "properties": {i: entry for i in ids}, "required": ids},
+                "rationale": {"type": "string"},
+            },
+            "required": ["off_topic", "criteria", "rationale"],
+        },
+    }
+
+
+FIELDS = ["answer_id", "construct", "run", "score", "criteria_met", "criteria_json",
+          "off_topic", "rationale", "model", "rubric_version", "rubric_sha256",
+          "prompt_sha256", "scored_at"]
+OUTPUT = "judge_checklist_scores.csv"
 
 
 def sha(text: str) -> str:
@@ -117,6 +132,7 @@ def build_items(data_dir: Path, content_dir: Path, stage: str, rubric: dict) -> 
     own_rec = answers["assessment_attempt_id"].map(recs).where(answers["construct_code"] != "recommendation", "")
     items = pd.DataFrame({
         "answer_id": answers["id"].values,
+        "attempt_id": answers["assessment_attempt_id"].values,
         "own_recommendation": own_rec.fillna("").astype(str).values,
         "construct": answers["construct_code"].values,
         "scenario_key": answers["assessment_attempt_id"].map(scenario_key).values,
@@ -129,6 +145,13 @@ def build_items(data_dir: Path, content_dir: Path, stage: str, rubric: dict) -> 
     return items.sample(frac=1, random_state=SEED).reset_index(drop=True)
 
 
+def pick_attempts(items: pd.DataFrame, n: int) -> list[str]:
+    """The same N whole tests every time (fixed seed), so the checklist and the
+    VALUE judge score identical students."""
+    ids = sorted(items["attempt_id"].unique())
+    return pd.Series(ids).sample(n=min(n, len(ids)), random_state=SEED).tolist()
+
+
 def messages(item: dict, rubric: dict) -> list[dict]:
     construct = rubric["constructs"][item["construct"]]
     notes = rubric.get("scenario_notes", {}).get(item["scenario_key"]) or []
@@ -137,7 +160,7 @@ def messages(item: dict, rubric: dict) -> list[dict]:
         {"role": "user", "content": USER.format(
             scenario=item["scenario"].strip(),
             question=construct["question"],
-            levels="\n".join(f"{k}: {v}" for k, v in construct["levels"].items()),
+            criteria="\n".join(f"- {c['id']}: {c['text']}" for c in construct["criteria"]),
             notes="\n".join(f"- {n}" for n in notes) or "(none written yet)",
             context=(f"THE STUDENT'S OWN RECOMMENDATION (context only; do not score it)\n\"\"\"{item['own_recommendation'].strip()}\"\"\"\n\n"
                      if item.get("own_recommendation", "").strip() else ""),
@@ -166,9 +189,9 @@ def make_client():
     return client
 
 
-def score_one(client, model: str, msgs: list[dict], temperature: float | None) -> dict:
+def score_one(client, model: str, msgs: list[dict], schema: dict, temperature: float | None) -> dict:
     kwargs = {"model": model, "messages": msgs,
-              "response_format": {"type": "json_schema", "json_schema": SCHEMA}}
+              "response_format": {"type": "json_schema", "json_schema": schema}}
     if temperature is not None:
         kwargs["temperature"] = temperature
     reply = client.chat.completions.create(**kwargs)
@@ -178,11 +201,14 @@ def score_one(client, model: str, msgs: list[dict], temperature: float | None) -
 def run(args) -> None:
     rubric, rubric_sha = load_rubric()
     items = build_items(args.data, args.content, args.stage, rubric)
-    if args.limit:
+    if args.attempts:
+        items = items[items["attempt_id"].isin(pick_attempts(items, args.attempts))]
+    elif args.limit:
         items = items.head(args.limit)
-    prompt_sha = sha(SYSTEM + USER + json.dumps(SCHEMA, sort_keys=True))
+    prompt_sha = sha(SYSTEM + USER + json.dumps(
+        {k: schema_for(v) for k, v in sorted(rubric["constructs"].items())}, sort_keys=True))
 
-    out = args.data / "judge_scores.csv"
+    out = args.data / OUTPUT
     done = set()
     if out.exists():
         prev = pd.read_csv(out, dtype=str)
@@ -204,12 +230,21 @@ def run(args) -> None:
         if new_file:
             writer.writeheader()
         for n, (item, r) in enumerate(todo, start=1):
+            construct = rubric["constructs"][item["construct"]]
             if not item["answer"].strip():
-                result = {"score": 0, "evidence_quote": "", "rationale": "blank answer"}
+                reply = {"off_topic": True, "criteria": {}, "rationale": "blank answer"}
             else:
-                result = score_one(client, args.model, messages(item, rubric), args.temperature)
+                reply = score_one(client, args.model, messages(item, rubric),
+                                  schema_for(construct), args.temperature)
+            ids = [c["id"] for c in construct["criteria"]]
+            met = [bool(reply["criteria"].get(i, {}).get("met")) for i in ids]
+            missing = bool(reply["off_topic"])
             writer.writerow({
-                "answer_id": item["answer_id"], "run": r, **result, "model": args.model,
+                "answer_id": item["answer_id"], "construct": item["construct"], "run": r,
+                "score": "" if missing else 1 + sum(met),
+                "criteria_met": "" if missing else ",".join(i for i, m in zip(ids, met) if m),
+                "criteria_json": json.dumps(reply["criteria"], ensure_ascii=False),
+                "off_topic": missing, "rationale": reply["rationale"], "model": args.model,
                 "rubric_version": rubric["version"], "rubric_sha256": rubric_sha,
                 "prompt_sha256": prompt_sha, "scored_at": datetime.now(timezone.utc).isoformat(),
             })
@@ -227,13 +262,20 @@ def human_sheet(args) -> None:
     sample = pd.concat([g.sample(min(len(g), per), random_state=SEED)
                         for _, g in items.groupby("construct")])
     sample = sample.sample(frac=1, random_state=SEED)
-    sheet = sample[["answer_id", "scenario_key", "construct", "answer"]].copy()
+    sheet = sample[["answer_id", "scenario_key", "construct", "own_recommendation", "answer"]].copy()
     sheet["question"] = sheet["construct"].map(lambda c: rubric["constructs"][c]["question"])
+    for n in range(4):
+        sheet[f"criterion_{n + 1}"] = sheet["construct"].map(
+            lambda c, n=n: rubric["constructs"][c]["criteria"][n]["text"])
+        sheet[f"met_{n + 1}_Y_N"] = ""
+    sheet["off_topic_Y_N"] = ""
     sheet["rater_initials"] = ""
-    sheet["score_0_3"] = ""
     sheet["note"] = ""
-    out = args.data / f"human_sheet_{args.stage}.csv"
-    sheet[["answer_id", "scenario_key", "question", "answer", "rater_initials", "score_0_3", "note"]].to_csv(out, index=False)
+    out = args.data / f"human_sheet_{args.stage}_checklist.csv"
+    cols = ["answer_id", "scenario_key", "question", "own_recommendation", "answer"]
+    cols += [c for n in range(1, 5) for c in (f"criterion_{n}", f"met_{n}_Y_N")]
+    cols += ["off_topic_Y_N", "rater_initials", "note"]
+    sheet[cols].to_csv(out, index=False)
     print(f"{len(sheet)} answers -> {out}  (each rater fills in a copy; scenario texts are in content/assessments)")
 
 
@@ -245,6 +287,8 @@ def main(argv=None, client=None) -> None:
     p.add_argument("--temperature", type=float, default=0.0,
                    help="use -1 for models that reject a temperature setting")
     p.add_argument("--limit", type=int, help="score only the first N answers (for trying things out)")
+    p.add_argument("--attempts", type=int, metavar="N",
+                   help="score every answer of N whole tests (fixed selection; for the VALUE comparison)")
     p.add_argument("--data", type=Path, default=DEFAULT_DATA)
     p.add_argument("--content", type=Path, default=DEFAULT_CONTENT)
     p.add_argument("--human-sheet", type=int, metavar="N", help="write a blind sheet of N answers for human raters")

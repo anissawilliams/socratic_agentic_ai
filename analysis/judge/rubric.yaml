@@ -1,58 +1,82 @@
 # Scoring rubric for the pre- and posttest answers (LLM judge and human raters).
-# DRAFT for research-team review. Bump `version` whenever any text changes;
-# every score records the version and a fingerprint of this file.
+# DRAFT 1.2.0 for research-team review: checklist version.
+# 1.2.0: tightened the three checks still met by 90%+ of pilot answers in the
+# 1.1.0 run (actionable, decisive, uncertainty/specific).
+# 1.1.0: replaced checks met by nearly every pilot pretest answer (1.0.0 run,
+# 40 answers x 2) with harder versions; dropped recommendation/reason, which
+# students answer in question 2.
+#
+# Each question has four yes/no criteria. Score = 1 + number of criteria met,
+# so every scored answer is 1-5. The judge decides each criterion separately;
+# the score is computed in code, never by the model. Blank or off-topic
+# answers are recorded as missing, not scored.
+#
+# Bump `version` whenever any text changes; every score records the version
+# and a fingerprint of this file. Develop on pretests only; set status to
+# frozen (and record the date in the study log) before scoring posttests.
 #
 # Every instrument asks the same four questions, so one rubric covers all
-# scenarios. `scenario_notes` lists, per scenario, the facts that make an
-# answer strong. Notes must exist for every scenario before the rubric is
-# frozen and posttests are scored.
+# scenarios. `scenario_notes` lists, per scenario, the evidence that matters
+# most; criteria marked "see scenario notes" use them.
 
-version: 0.3.0
-status: draft          # draft -> frozen (record the date in the study log)
-scale: [0, 3]
+version: 1.2.0
+status: draft          # draft -> frozen
+scale: [1, 5]
 
 general_rules:
-  - Score the quality of reasoning, not length, spelling, grammar or fluency in English. Many students write in a second language.
-  - Facts copied from the scenario without reasoning around them earn no extra credit.
-  - Judge only what the answer says. Do not reward or penalize the decision the student reached; any decision can score 3 if it is well reasoned.
-  - If the answer is blank, off-topic, or does not engage with the scenario, score 0.
-  - A factual misreading of the scenario that the reasoning depends on lowers the score by one level; a minor slip that does not affect the reasoning does not.
-  - Credit a level only when everything that level describes is present; when in doubt between two levels, give the lower one.
+  - Judge only the reasoning. Ignore length, spelling, grammar and fluency in English; many students write in a second language.
+  - Decide each criterion on its own, from what the answer says. Quote the words that meet it, or leave the quote empty if it is not met.
+  - Do not reward or penalize the decision the student reached; any decision can meet every criterion if it is well reasoned.
+  - Facts copied from the scenario without reasoning around them meet only the criteria about naming facts.
+  - A criterion that depends on a factual misreading of the scenario is not met.
+  - When unsure whether a criterion is met, answer no.
 
 constructs:
   recommendation:
     question: What do you recommend?
-    levels:
-      0: No recommendation, or it does not address the decision in the scenario.
-      1: Takes a side but is vague about what to do (for example "expand it" with no scope).
-      2: A clear recommendation someone could act on.
-      3: Clear, with its scope and conditions matched to the strength of the evidence. A firm decision can score 3 if the answer shows why the evidence is strong enough; a pilot or staged plan scores 3 only if it says what it would test or decide.
+    criteria:
+      - id: trade_off
+        text: Takes a clear position that addresses the main trade-off in the scenario (for example speed against quality, cost against coverage, or benefit against risk), not only one side of it.
+      - id: actionable
+        text: Says concretely what to do and how to proceed, giving both a scope (where, for whom, how much) and a next step, timeline, or what to monitor, rather than only a direction ("expand it").
+      - id: calibrated
+        text: Matches the strength of the evidence, either by setting conditions or saying what a pilot or test would check and decide, or by explaining why the evidence is strong enough for a firm decision.
+      - id: alternative
+        text: Explains why this option is better than at least one other option in the scenario, or combines options with a reason.
   evidence_reasoning:
     question: What information or evidence is most important in reaching your recommendation, and why?
-    levels:
-      0: No evidence, or only restates the recommendation.
-      1: Names facts from the scenario without explaining how they support the decision.
-      2: Connects specific evidence to the recommendation.
-      3: Uses the decisive evidence and judges how strong or weak it is (for example comparison groups, selection, sample size, timing, how numbers are presented).
+    criteria:
+      - id: compares
+        text: Compares figures (two groups, before and after, or against a baseline or target) rather than quoting a single number.
+      - id: linked
+        text: Explains how that evidence supports the recommendation.
+      - id: questions_quality
+        text: Questions the quality or strength of the evidence, for example the comparison group, sample, selection, timing, or how results are presented.
+      - id: decisive
+        text: Uses at least two of the decisive pieces of evidence in the scenario notes, or explains the single most decisive one using its figures.
   counterargument:
     question: What is the strongest concern or argument against your recommendation?
-    levels:
-      0: None, or not a genuine objection to the student's own recommendation.
-      1: A generic concern ("it might not work", "it could be expensive").
-      2: A specific, plausible objection grounded in the scenario.
-      3: A strong objection grounded in the scenario, plus a response to it or a weighing of it against the recommendation.
+    criteria:
+      - id: grounded
+        text: States a genuine objection to the student's own recommendation (shown above as context) that is specific to the scenario, not generic ("it might not work", "it could be expensive").
+      - id: strong
+        text: It is one of the strongest objections, touching the central trade-off or a key weakness (see scenario notes).
+      - id: consequence
+        text: Explains why the objection matters, such as what would go wrong, for whom, how likely it is, or how large the effect could be.
+      - id: weighed
+        text: Responds to the objection or weighs it against the recommendation.
   uncertainty_revision:
     question: What uncertainty or new information could change your decision?
-    levels:
-      0: None, or "nothing would change my mind".
-      1: Vague uncertainty ("more data", "it depends").
-      2: Names specific missing information.
-      3: Names specific information and how it would change the decision (direction or threshold).
+    criteria:
+      - id: key_unknown
+        text: Names a specific unknown (not only "more data" or "it depends") that is one of the key unknowns in the scenario notes, or clearly as important.
+      - id: threshold
+        text: States what result would change the decision, as a value, a comparison, or a clear condition (for example "if reopen rates stay above 8%" or "if rural on-time delivery falls below the current provider's").
+      - id: direction
+        text: Says how the new information would change the decision, such as which option, in which direction, or above what threshold.
+      - id: how_to_learn
+        text: Proposes a concrete way to get the information, such as a test, pilot, comparison, or measurement.
 
-# Facts that make an answer strong, per scenario_key. The hotel notes are
-# drafted from the tutor scenarios' learning objectives (pretests); posttest
-# notes are TODO for the research team. Notes guide the judge; an answer does not need to
-# mention all of them to score 3.
 scenario_notes:
   hotel_promotion:
     - Participating hotels gained about 24 weekly bookings (12%), the others about 10 (about 6%) over the same period, so the effect that may be due to the promotion is smaller than the headline 12%.
