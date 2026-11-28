@@ -12,6 +12,46 @@ or value from the database, the codes files or git history.
 
 ---
 
+## 2026-11-25 · Judge model chosen
+
+- gpt-6.1-sol selected over gpt-6-sol (same cost). Rubric 1.2.0, 80 pretest answers x 2 runs.
+- Run-to-run agreement: 6.1 88.6% vs 6-sol 83.5% same score. Between models: 77.5% same, 97.5% within 1; no systematic direction (6.1 higher on 7, lower on 10).
+- In the largest disagreement, 6.1 applied the checks more literally (scope without a next step not counted as actionable).
+- Both are different from the tutor's model (gpt-5.6-sol).
+- Checks to watch in the human scoring: recommendation/trade_off (stated vs implied) and uncertainty/key_unknown (met 90%+).
+
+## 2026-11-24 to 2026-11-25 · Socratic "scaffold" behavior; tutor kept unchanged for Germany
+
+- Found in a Germany pre-launch test session: when a student was stuck or asked "what do you think?", the router chose the `scaffold` move with a target telling the tutor to present a model recommendation; the tutor did so.
+- Router targets can also include evidence the student has not yet raised (e.g. "9% versus 7% reopen rate"), which the tutor repeats; and the router switched phase once after the evaluator said "stay".
+- Real data: `scaffold` was about 21% of Spain's Socratic turns and about 9% of GSU's. In a random sample of 20 scaffold targets, most Spain targets handed over a candidate solution or decision rule; most GSU targets pointed the student toward evidence without answering.
+- Decision (Navid, Dr. Hashemi, Anissa, 2026-11-25): keep the tutor unchanged for Germany so all cohorts use the same version; report scaffolding in the paper with exact rates.
+- Follow-up for analysis: classify all real `scaffold` turns (points to evidence / gives a rule or calculation / gives a full solution) and include scaffold exposure in the analysis.
+- Not changed: model, prompts, code. Latency reduction noted as future work (median Socratic reply about 28 s vs about 7 s control).
+
+## 2026-11-24 · Germany enrollment
+
+- Roster from Navid: 167 students (two of Navid's own test addresses removed first). Identifier: Username. Names and emails never stored in the database.
+- `germany_2026_fall`: seed 20261124, block size 4, 84 Socratic / 83 control.
+- `germany_2026_late` (14 spare codes for late enrollees): seed 20261125, block size 2, 7 / 7. Block size 2 chosen because Navid specified an even 7/7 split before randomization; the first dry run (block size 4) gave 8/6 and was not used.
+- Spares are handed out in list order; the instructor never sees conditions. The student's Username is added to the private codes file when a spare is used.
+- Test users (is_test = true, cohort `test`): 2 for Navid (one per condition), 5 control for AW.
+- Distribution sheet made with `scripts/make_distribution_sheet.py` (no condition column).
+
+## 2026-11-23 to 2026-11-24 · Scoring rubric: checklist version
+
+- Replaced the 0-3 rubric with four yes/no checks per question; score = 1 + checks met (1-5); blank or off-topic answers recorded as missing. Developed on pretests only; the judge never sees condition, class or stage.
+- 1.0.0: 79% of pilot scores were 4-5. 1.1.0: easy checks replaced. 1.2.0: three remaining easy checks tightened.
+- 1.2.0 on 80 pretest answers x 2 runs: scores spread across 1-5; same score on both runs 83.5%, all within 1 point. On 40 hold-out answers not used for tuning: mean about 3, agreement 84.6%.
+- Status: draft. Next: blind human sample, posttest scenario notes, team review, then freeze.
+
+## 2026-11-22 · Germany content; primary language made required
+
+- Germany Round 1 instrument `round1_support_delivery` 1.0.0 (pretest and tutor `support_platform`, posttest `delivery_partner`), and tutor scenario `support_platform` 1.0.0. Scenario key `support_platform` used because `customer_support` is already the GSU posttest.
+- Learning objective written by AW in the format of earlier objectives; not reviewed by the full team.
+- Primary language question in demographics made required (team decision).
+- Checked on production with test users: demographics, pretest, tutor and posttest texts display correctly.
+
 ## 2026-11-20 · Primary language question added to demographics
 
 - Optional question 6 in Round 1 demographics: "What is your primary language?" (free text, up to 100 characters).

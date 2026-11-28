@@ -1,0 +1,67 @@
+erDiagram
+  study_subject ||--o{ study_participant : "signs in as (one code per cohort)"
+  study_subject ||--o{ study_participation : "one per round"
+  study_subject ||--o| demographic_response : "Round 1, once"
+  study_participation ||--o{ assessment_attempt : "pretest + posttest"
+  assessment_attempt ||--|{ assessment_answer : "4 answers"
+  study_participation ||--o| tutor_session : "one session"
+  tutor_session ||--o{ tutor_turn : "turns"
+  tutor_turn ||--o| response_evaluation : "Socratic only"
+  tutor_turn ||--o| routing_decision : "Socratic only"
+  tutor_turn ||--o{ evaluation_avoid_repeating : "list items"
+  tutor_turn ||--o{ routing_avoid_repeating : "list items"
+  study_participation ||--o| survey_response : "Round 2 only"
+
+  study_subject { uuid id PK
+    bool is_test "true = test user, exclude" }
+  study_participant { uuid id PK
+    text access_code_hash "hashed sign-in code" }
+  study_participation { uuid id PK
+    uuid study_subject_id FK
+    int round_number "1 or 2"
+    text cohort_code "e.g. gsu_2026_fall_a"
+    text assigned_condition_code "scenario_questioning or direct_chat"
+    text status "demographics, pretest, tutor, posttest, survey, complete"
+    text pretest_scenario_key
+    text tutor_scenario_key
+    text posttest_scenario_key }
+  demographic_response { uuid study_subject_id PK
+    smallint age
+    text gender_code
+    text academic_level_code
+    text field_of_study
+    text primary_language "from 2026-11-20" }
+  assessment_attempt { uuid id PK
+    uuid study_participation_id FK
+    text stage "pretest or posttest"
+    text scenario_key
+    bool timed_out }
+  assessment_answer { uuid id PK
+    uuid assessment_attempt_id FK
+    text construct_code "recommendation, evidence_reasoning, counterargument, uncertainty_revision"
+    text response_text }
+  tutor_session { uuid id PK
+    uuid study_participation_id FK
+    text end_reason_code }
+  tutor_turn { uuid id PK
+    uuid tutor_session_id FK
+    int turn_number
+    text student_message
+    text tutor_response "may hold raw model output; loader extracts text"
+    text status "completed = success"
+    int latency_ms
+    text phase_before_code
+    text phase_after_code }
+  response_evaluation { uuid tutor_turn_id FK
+    text decision_code "advance or stay"
+    text reasoning_summary
+    bool phase_goal_satisfied }
+  routing_decision { uuid tutor_turn_id FK
+    text action_code "stay or switch"
+    text selected_phase_code
+    text move_type_code "e.g. scaffold, compare"
+    text target }
+  survey_response { uuid study_participation_id PK
+    smallint likert_1_to_6
+    text open_response
+    text open_response_2 }
