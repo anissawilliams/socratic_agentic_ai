@@ -29,7 +29,9 @@ COHORT_GROUPS = {
     "gsu_2026_fall_late": "GSU hotel",
     "gsu_invoice_2026_fall": "GSU invoice",
     "gsu_invoice_late": "GSU invoice",
-    "germany_2026_fall": "Germany",  # rename if the enrollment uses another cohort code
+    "germany_2026_fall": "Germany",  
+    "germany_2026_fall_late": "Germany",
+    # rename if the enrollment uses another cohort code
 }
 
 # Whole cohorts left out of analysis, with the reason.
