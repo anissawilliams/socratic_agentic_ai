@@ -6,7 +6,7 @@
         --drop j.westhues@uni-muenster.de \
         --expect 3 --out rosters/output/germany_round2_codes.csv
 
-Matches the 'email' column (which may hold an email or a username), case-insensitive.
+Matches the 'student_id' column (or 'email' in older codes files), as a username or an email, case-insensitive.
 Stops without writing unless exactly --expect students are removed, so a typo can't slip through.
 """
 import argparse, csv
@@ -21,14 +21,17 @@ a = ap.parse_args()
 drop = {d.strip().lower() for d in a.drop}
 with a.codes.open(newline="", encoding="utf-8") as f:
     r = csv.DictReader(f); rows = list(r); fields = r.fieldnames
-ident = lambda row: row["email"].strip().lower()
+ID_COL = next((c for c in ("student_id", "email") if c in fields), None)
+if ID_COL is None:
+    raise SystemExit(f"No student_id or email column in {a.codes} (found: {fields})")
+ident = lambda row: row[ID_COL].strip().lower()
 removed = [row for row in rows if ident(row) in drop or ident(row).split("@")[0] in drop]
 kept = [row for row in rows if row not in removed]
 hit = {ident(x) for x in removed} | {ident(x).split("@")[0] for x in removed}
 missing = drop - hit
 students = {ident(x).split("@")[0] for x in removed}
 print(f"{len(rows)} rows in, {len(removed)} removed, {len(kept)} kept")
-for x in removed: print("  removed:", x["email"], x["condition"])
+for x in removed: print("  removed:", x[ID_COL], x["condition"])
 if len(removed) != a.expect:
     raise SystemExit(f"Expected to remove {a.expect}, removed {len(removed)}; nothing written. Unmatched values: {sorted(missing)}")
 with a.out.open("x", newline="", encoding="utf-8") as f:

@@ -1,7 +1,8 @@
 """End-to-end smoke test of the participant study flow against a running backend.
 
 For each fresh test participant it walks:
-    demographics -> pretest -> tutor (until complete) -> posttest -> complete
+    Round 1: demographics -> pretest -> tutor (until complete) -> posttest -> complete
+    Round 2: pretest -> tutor -> posttest -> survey -> complete   (--round 2)
 and asserts the study status after every step, the same way the frontend sees it.
 Participants run concurrently to exercise multi-user behavior.
 
@@ -10,6 +11,8 @@ Uses your normal .env (Supabase for provisioning; the backend uses its own keys)
     # backend must be running, e.g. scripts/run_dev.sh
     python -m scripts.smoke_test_study_flow --users 3
     python -m scripts.smoke_test_study_flow --users 3 --base-url https://your-railway-backend
+    python -m scripts.smoke_test_study_flow --round 2 --users 3
+    python -m scripts.smoke_test_study_flow --round 2 --users 3 --condition direct_chat
 """
 
 import argparse
@@ -39,6 +42,29 @@ STUDENT_REPLIES = [
     "but it misses some households, can't rank within the high-risk group, and might have unequal errors for immigrant "
     "households, so they should combine it with other criteria, allow appeals, and test fairness before relying on it.",
 ]
+
+# Round 2 (packaging waste) replies.
+STUDENT_REPLIES_ROUND2 = [
+    "I think they should go with recyclable packaging because it is cheaper and easier.",
+    "Option A costs $330,000 and cuts waste by 25 to 35 percent without customers changing much.",
+    "But it depends on recycling access, which varies, so the real reduction could be lower.",
+    "idk",
+    "I didn't say reusable is bad, just that the trial results make it risky right now.",
+    "Yeah.",
+    "Only 650 of 1,000 containers came back after one use, so four reuses seems unlikely.",
+    "Doing both fully would cost $800,000, which is over the $500,000 budget.",
+    "I'd adopt recyclable packaging and use the remaining $170,000 to pilot reusable containers in high-return areas.",
+    "Overall: adopt recyclable packaging now and run a smaller reusable pilot with the leftover budget. The 65% return "
+    "rate makes the four-reuse assumption doubtful, recycling access varies by location, and the cleaning and transport "
+    "impacts are unknown, so I would measure return rates and net impact before scaling reusable packaging.",
+]
+
+ROUND_DEFAULTS = {
+    1: dict(instrument="round1_energy_cooling", pretest_scenario="energy_assistance",
+            tutor_scenario="energy_assistance", posttest_scenario="cooling_centers"),
+    2: dict(instrument="round2_packaging_painting", pretest_scenario="packaging_waste",
+            tutor_scenario="packaging_waste", posttest_scenario="historical_painting"),
+}
 
 WORD_LIMIT = 60
 HARD_WORDS = re.compile(r"\b(establish\w*|central claim|account for|substantiat\w*)\b", re.I)
@@ -90,11 +116,37 @@ def do_assessment(client: Client, stage: str) -> None:
             "stage": content["stage"],
             "scenario_key": content["scenario_key"],
             "answers": [
-                {"question_id": q["id"], "value": f"This is a smoke test answer for {q['id']}."}
+                {"question_id": q["id"], "value": f"This is a smoke-test answer for {q['id']}."}
                 for q in content["questions"]
             ],
         },
     )
+
+
+def do_survey(client: Client) -> None:
+    survey = client.call("GET", "/study/survey")
+    if len(survey["likert"]) != 6 or len(survey["open"]) != 2:
+        raise Fail(f"survey has {len(survey['likert'])} ratings and {len(survey['open'])} open questions; expected 6 and 2")
+    body = {
+        "instrument_key": survey["instrument_key"],
+        "instrument_version": survey["instrument_version"],
+        "likert": [4, 4, 5, 3, 4, 4],
+    }
+    # A blank written answer must be rejected and must not finish the study.
+    response = requests.post(
+        f"{client.base}/study/survey", headers=client.headers, timeout=60,
+        json={**body, "open_responses": ["Smoke-test answer one.", "   "]},
+    )
+    if response.status_code < 400:
+        raise Fail("survey accepted a blank written answer")
+    expect_status(client, "survey", "rejected blank survey")
+    client.call("POST", "/study/survey", json={
+        **body,
+        "open_responses": [
+            "Smoke test: the AI asked questions instead of giving answers.",
+            "Smoke test: it made me check the return-rate numbers before deciding.",
+        ],
+    })
 
 
 def check_voice(text: str) -> list[str]:
@@ -117,7 +169,7 @@ def run_participant(index: int, args) -> dict:
 
     try:
         created = create_participant(
-            round_number=1,
+            round_number=args.round,
             condition=args.condition,
             cohort_code="smoke",
             pretest_instrument_key=args.instrument,
@@ -130,22 +182,25 @@ def run_participant(index: int, args) -> dict:
         result["code"] = created["participant_code"]
         client = Client(args.base_url, created["participant_code"])
 
-        expect_status(client, "demographics", "provisioning")
-        log("PASS provisioned, status=demographics")
-
-        client.call(
-            "POST",
-            "/study/demographics",
-            json={
-                "age": 24,
-                "gender_code": "female",
-                "academic_level_code": "graduate",
-                "race_codes": ["asian"],
-                "field_of_study": "Political Science",
-            },
-        )
-        expect_status(client, "pretest", "demographics submit")
-        log("PASS demographics submitted, status=pretest")
+        if args.round == 2:
+            expect_status(client, "pretest", "provisioning")
+            log("PASS provisioned, status=pretest (Round 2 has no demographics)")
+        else:
+            expect_status(client, "demographics", "provisioning")
+            log("PASS provisioned, status=demographics")
+            client.call(
+                "POST",
+                "/study/demographics",
+                json={
+                    "age": 24,
+                    "gender_code": "female",
+                    "academic_level_code": "graduate",
+                    "race_codes": ["asian"],
+                    "field_of_study": "Political Science",
+                },
+            )
+            expect_status(client, "pretest", "demographics submit")
+            log("PASS demographics submitted, status=pretest")
 
         do_assessment(client, "pretest")
         expect_status(client, "tutor", "pretest submit")
@@ -165,7 +220,8 @@ def run_participant(index: int, args) -> dict:
                 break
             if turns >= args.max_turns:
                 raise Fail(f"tutor did not complete within {args.max_turns} turns")
-            reply = STUDENT_REPLIES[min(turns, len(STUDENT_REPLIES) - 1)]
+            replies = STUDENT_REPLIES_ROUND2 if args.round == 2 else STUDENT_REPLIES
+            reply = replies[min(turns, len(replies) - 1)]
             data = client.call(
                 "POST", "/tutor/message", json={"session_id": session_id, "message": reply}
             )
@@ -191,8 +247,15 @@ def run_participant(index: int, args) -> dict:
         log("PASS status=posttest right after completion")
 
         do_assessment(client, "posttest")
-        expect_status(client, "complete", "posttest submit")
-        log("PASS posttest submitted, status=complete")
+        if args.round == 2:
+            expect_status(client, "survey", "posttest submit")
+            log("PASS posttest submitted, status=survey")
+            do_survey(client)
+            expect_status(client, "complete", "survey submit")
+            log("PASS survey rejected a blank answer, then submitted; status=complete")
+        else:
+            expect_status(client, "complete", "posttest submit")
+            log("PASS posttest submitted, status=complete")
 
         result["ok"] = True
     except Fail as exc:
@@ -209,15 +272,19 @@ def main() -> None:
     parser.add_argument("--base-url", default=os.getenv("SMOKE_BASE_URL", "http://localhost:8000"))
     parser.add_argument("--condition", default="scenario_questioning",
                         help="scenario_questioning (Socratic) or direct_chat (control)")
-    parser.add_argument("--instrument", default="round1_energy_cooling")
-    parser.add_argument("--pretest-scenario", default="energy_assistance")
-    parser.add_argument("--tutor-scenario", default="energy_assistance")
-    parser.add_argument("--posttest-scenario", default="cooling_centers")
+    parser.add_argument("--round", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--instrument", default=None, help="defaults per round")
+    parser.add_argument("--pretest-scenario", default=None)
+    parser.add_argument("--tutor-scenario", default=None)
+    parser.add_argument("--posttest-scenario", default=None)
     parser.add_argument("--control-turns", type=int, default=3,
                         help="control: turns before choosing 'Continue to next step'")
     parser.add_argument("--max-turns", type=int, default=25)
     parser.add_argument("--show-transcripts", action="store_true")
     args = parser.parse_args()
+    for name, value in ROUND_DEFAULTS[args.round].items():
+        if getattr(args, name) is None:
+            setattr(args, name, value)
 
     print(f"Running {args.users} participant(s) against {args.base_url}\n")
     with ThreadPoolExecutor(max_workers=args.users) as pool:
